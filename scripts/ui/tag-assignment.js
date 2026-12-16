@@ -1,8 +1,17 @@
 import { MODULE_ID } from "../constants.js";
 import { log } from "../core/logger.js";
+import { focusRenderedApp } from "./instances.js";
 import { notifyError, notifyInfo, notifyWarn } from "./notifications.js";
 
 const { ApplicationV2, HandlebarsApplicationMixin } = foundry.applications.api;
+
+function assignmentAppId(targetDocument) {
+  const key = (targetDocument.uuid ?? `${targetDocument.documentName}-${targetDocument.id}`).replace(
+    /[^A-Za-z0-9_-]/g,
+    "-",
+  );
+  return `ftags-assignment-${key}`;
+}
 
 export class TagAssignmentApp extends HandlebarsApplicationMixin(ApplicationV2) {
   static DEFAULT_OPTIONS = {
@@ -24,7 +33,7 @@ export class TagAssignmentApp extends HandlebarsApplicationMixin(ApplicationV2) 
   };
 
   constructor(targetDocument, { workspace = null, openManager = null, ...options } = {}) {
-    super({ id: `ftags-assignment-${targetDocument.documentName}-${targetDocument.id}`, ...options });
+    super({ id: assignmentAppId(targetDocument), ...options });
     if (!workspace) throw new Error("TagAssignmentApp requires a workspace");
     this.targetDocument = targetDocument;
     this.workspace = workspace;
@@ -81,6 +90,8 @@ export async function openTagAssignment(targetDocument, { parentApp = null, work
   if (!workspace?.isGM?.()) return null;
   const doc = await Promise.resolve(targetDocument);
   if (!doc) return null;
+  const existing = await focusRenderedApp(assignmentAppId(doc));
+  if (existing) return existing;
   const app = new TagAssignmentApp(doc, { workspace, openManager });
   if (parentApp?.renderChild) return parentApp.renderChild(app, { force: true });
   return app.render({ force: true });

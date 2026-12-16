@@ -32,6 +32,14 @@ const ITEMS = {
   subclass: "Подкласс",
   background: "Предыстория",
   race: "Вид",
+  facility: "Постройка",
+  renown: "Известность",
+};
+
+const ITEM_ALIASES = {
+  equipment: ["экипировка"],
+  facility: ["сооружение", "бастион"],
+  renown: ["слава"],
 };
 
 const RARITIES = {
@@ -48,7 +56,7 @@ const RANGES = {
   ranged: ["Дальнобойное", "дальнобойный", "дальнего боя", "дальнее", "дистанционное"],
 };
 
-export const CR_VALUES = [0, 0.125, 0.25, 0.5, ...Array.from({ length: 30 }, (_, i) => i + 1)];
+const CR_VALUES = [0, 0.125, 0.25, 0.5, ...Array.from({ length: 30 }, (_, i) => i + 1)];
 
 const COMBINING_MARKS = /[\u0300-\u036f]/g;
 const COLOR_PATTERN = /^#[0-9A-Fa-f]{6}$/;
@@ -56,7 +64,26 @@ const CHIP_SURFACE = [36, 41, 54];
 // Must match the tag share used by the Spotlight chip rule in ftags.css.
 const CHIP_TAG_SHARE = 0.84;
 
+const WEAPON_RANGE_BY_TYPE = Object.freeze({
+  simpleM: "melee",
+  martialM: "melee",
+  simpleR: "ranged",
+  martialR: "ranged",
+  siege: "ranged",
+});
+
 const libraryCache = new Map();
+const collatorCache = new Map();
+
+function getCollator(language) {
+  const key = String(language ?? "");
+  let collator = collatorCache.get(key);
+  if (!collator) {
+    collator = new Intl.Collator(key || undefined);
+    collatorCache.set(key, collator);
+  }
+  return collator;
+}
 
 export function parseCR(value) {
   if (typeof value !== "number" && typeof value !== "string") return null;
@@ -70,7 +97,7 @@ export function parseCR(value) {
 export function getAutomaticIndexFields(documentName, systemId) {
   if (systemId !== "dnd5e") return [];
   if (documentName === "Actor") return ["type", "system.details.cr", "system.details.type"];
-  if (documentName === "Item") return ["type", "system.rarity", "system.type.value", "system.weaponType"];
+  if (documentName === "Item") return ["type", "system.rarities", "system.type.value"];
   return [];
 }
 
@@ -82,16 +109,16 @@ export function getSpotlightWatchedFields(systemId, documentTypes = SPOTLIGHT_DO
   ];
 }
 
-export function getAutomaticTagLibrary({ systemId = "", language = "en" } = {}) {
-  if (systemId !== "dnd5e") return [];
+function getAutomaticLibraryEntry(systemId = "", language = "en") {
+  if (systemId !== "dnd5e") return null;
   const cacheKey = `${systemId}:${language ?? ""}`;
-  const cached = libraryCache.get(cacheKey);
+  let cached = libraryCache.get(cacheKey);
   if (cached) return cached;
 
   const library = [
     ...Object.entries(CREATURES).map(([key, ru]) => makeAutoTag("creature", key, ru, [], language)),
     ...Object.entries(ITEMS).map(([key, ru]) =>
-      makeAutoTag("item", key, ru, key === "equipment" ? ["экипировка"] : [], language),
+      makeAutoTag("item", key, ru, ITEM_ALIASES[key] ?? [], language),
     ),
     ...Object.entries(RARITIES).map(([key, [ru, ...aliases]]) =>
       makeAutoTag("rarity", key, ru, [key, ...aliases], language),
@@ -104,38 +131,66 @@ export function getAutomaticTagLibrary({ systemId = "", language = "en" } = {}) 
       return makeAutoTag("cr", value, label, [`CR ${value}`, `ПО ${label}`], language);
     }),
   ];
-  libraryCache.set(cacheKey, library);
-  return library;
+
+  const byFacet = {
+    creature: new Map(),
+    item: new Map(),
+    rarity: new Map(),
+    range: new Map(),
+    cr: new Map(),
+  };
+  for (const tag of library) byFacet[tag.facet]?.set(tag.value, tag);
+
+  cached = { library, byFacet };
+  libraryCache.set(cacheKey, cached);
+  return cached;
+}
+
+export function getAutomaticTagLibrary({ systemId = "", language = "en" } = {}) {
+  return getAutomaticLibraryEntry(systemId, language)?.library ?? [];
 }
 
 export function getAutomaticTags(
   document,
   { systemId = "", language = "en", documentName = document?.documentName } = {},
 ) {
-  const library = getAutomaticTagLibrary({ systemId, language });
-  if (!library.length || !document?.system) return [];
+  const entry = getAutomaticLibraryEntry(systemId, language);
+  if (!entry || !document?.system) return [];
+  const { byFacet } = entry;
   const system = document.system;
-  const facets = {};
+  const tags = [];
+
   if (documentName === "Actor") {
-    const type = system.details?.type;
-    facets.creature = typeof type === "string" ? type : type?.value;
-    if (document.type === "npc") facets.cr = parseCR(system.details?.cr);
-  } else if (documentName === "Item") {
-    facets.item = document.type;
-    facets.rarity = system.rarity;
+    const rawType = system.details?.type;
+    const creatureType = typeof rawType === "string" ? rawType : rawType?.value;
+    const creatureTag = creatureType ? byFacet.creature.get(creatureType) : null;
+    if (creatureTag) tags.push(creatureTag);
+    if (document.type === "npc") {
+      const cr = parseCR(system.details?.cr);
+      const crTag = cr != null ? byFacet.cr.get(cr) : null;
+      if (crTag) tags.push(crTag);
+    }
+    return tags;
+  }
+
+  if (documentName === "Item") {
+    const itemTag = document.type ? byFacet.item.get(document.type) : null;
+    if (itemTag) tags.push(itemTag);
+    const rarities = system.rarities;
+    if (rarities && typeof rarities !== "string" && typeof rarities[Symbol.iterator] === "function") {
+      for (const rarity of rarities) {
+        const rarityTag = byFacet.rarity.get(rarity);
+        if (rarityTag && !tags.includes(rarityTag)) tags.push(rarityTag);
+      }
+    }
     if (document.type === "weapon") {
-      const type = system.type?.value ?? system.weaponType;
       // Throwing a melee weapon does not turn it into a ranged weapon category.
-      facets.range = {
-        simpleM: "melee",
-        martialM: "melee",
-        simpleR: "ranged",
-        martialR: "ranged",
-        siege: "ranged",
-      }[type];
+      const range = WEAPON_RANGE_BY_TYPE[system.type?.value];
+      const rangeTag = range ? byFacet.range.get(range) : null;
+      if (rangeTag) tags.push(rangeTag);
     }
   }
-  return library.filter((tag) => facets[tag.facet] === tag.value);
+  return tags;
 }
 
 export function defaultSpotlightFilterState() {
@@ -242,6 +297,15 @@ export function compileSpotlightIndex(
       ? (typeLabels[raw.entityType] ?? String(raw.entityType ?? ""))
       : "";
     const metadata = [typeLabel, folderContentType, raw.path].filter(Boolean).join(" · ");
+    const foldedName = foldSearchText(raw.name);
+    const foldedTags = manual.map((tag) => foldSearchText(tag.name)).filter(Boolean);
+    const automaticAliases = new Set();
+    for (const tag of automatic) {
+      for (const alias of tag.aliases) {
+        automaticAliases.add(foldSearchText(alias));
+        if (tag.facet === "rarity") automaticAliases.add(foldSearchText(`${alias} редкости`));
+      }
+    }
 
     records.push({
       uuid: raw.uuid,
@@ -258,16 +322,11 @@ export function compileSpotlightIndex(
       chipNamesText: manual.map((tag) => tag.name).join(", "),
       _spotlight: {
         order: records.length,
-        name: foldSearchText(raw.name),
+        name: foldedName,
+        nameWords: foldedName ? foldedName.split(" ") : [],
         filterTagIds,
-        tags: manual.map((tag) => foldSearchText(tag.name)).filter(Boolean),
-        automatic: automatic.flatMap((tag) =>
-          tag.aliases.flatMap((alias) =>
-            tag.facet === "rarity"
-              ? [foldSearchText(alias), foldSearchText(`${alias} редкости`)]
-              : [foldSearchText(alias)],
-          ),
-        ),
+        tags: foldedTags.map((folded) => ({ folded, words: folded.split(" ") })),
+        automatic: automaticAliases,
         cr: automatic.find((tag) => tag.facet === "cr")?.value,
       },
     });
@@ -280,11 +339,17 @@ export function compileSpotlightIndex(
     validTagIds,
     phrases,
     hasAutomaticSyntax: automaticLibrary.length > 0,
+    collator: getCollator(language),
   };
 }
 
 export function searchSpotlightIndex(compiledIndex, query, { limit = 100, filters = null } = {}) {
-  const index = compiledIndex ?? { records: [], phrases: [], hasAutomaticSyntax: false };
+  const index = compiledIndex ?? {
+    records: [],
+    phrases: [],
+    hasAutomaticSyntax: false,
+    collator: getCollator(),
+  };
   const tokens = tokenizeQuery(query, index.phrases, index.hasAutomaticSyntax);
   const safeLimit = Math.max(0, Number.isFinite(limit) ? Math.trunc(limit) : 100);
   const cleanFilters = normalizeSpotlightFilterState(filters);
@@ -307,8 +372,9 @@ export function searchSpotlightIndex(compiledIndex, query, { limit = 100, filter
     if (matched) matches.push({ record, score, search });
   }
 
+  const collator = index.collator ?? getCollator();
   return matches
-    .sort((left, right) => compareMatches(left, right, cleanFilters.sortBy))
+    .sort((left, right) => compareMatches(left, right, cleanFilters.sortBy, collator))
     .slice(0, safeLimit)
     .map(({ record }) => record);
 }
@@ -330,10 +396,6 @@ export class SpotlightSession {
 
   needsFilters() {
     return !this.filters;
-  }
-
-  validTagIds() {
-    return this.compiledIndex?.validTagIds ?? null;
   }
 
   invalidate({ index = true, filters = false } = {}) {
@@ -443,16 +505,36 @@ export class SpotlightSession {
     return this.results.find((candidate) => candidate.uuid === uuid) ?? null;
   }
 
-  getFilterCount() {
-    return countSpotlightFilters(this.filters);
-  }
-
   refreshResults() {
     if (this.compiledIndex) this.#recompute();
     return this.results;
   }
 
-  getViewModel({ localize, format, typeLabels = {}, iconForType = () => "fa-solid fa-file" }) {
+  getResultsViewModel({ format, iconForType = () => "fa-solid fa-file" }) {
+    const filters = this.filters ?? defaultSpotlightFilterState();
+    const resultCount = this.results.length;
+    return {
+      results: this.results.map((record, index) => ({
+        ...record,
+        selected: index === this.selectedIndex,
+        icon: record.isFolder ? "fa-solid fa-folder" : iconForType(record.entityType),
+        resultId: `ftags-spotlight-result-${index}`,
+        openLabel: format("FTAGS.Spotlight.Open", {
+          name: record.name,
+          metadata: record.metadata,
+          tags: record.chipNamesText,
+        }),
+        tags: record.chips,
+      })),
+      hasIndex: Boolean(this.compiledIndex?.records.length),
+      hasResults: Boolean(resultCount),
+      hasNoTypes: !filters.documentTypes.length,
+      resultCount,
+      resultCountLabel: format("FTAGS.Spotlight.ResultCount", { count: resultCount }),
+    };
+  }
+
+  getSearchViewModel({ localize, format, typeLabels = {} }) {
     const filters = this.filters ?? defaultSpotlightFilterState();
     const include = new Set(filters.includeTagIds);
     const exclude = new Set(filters.excludeTagIds);
@@ -460,7 +542,6 @@ export class SpotlightSession {
     const filterCount = countSpotlightFilters(filters);
     const manualTags = this.compiledIndex?.manualTags ?? [];
     const automaticTags = this.compiledIndex?.automaticTags ?? [];
-    const resultCount = this.results.length;
 
     return {
       query: this.query,
@@ -505,23 +586,13 @@ export class SpotlightSession {
         selected: filters.sortBy === value,
         label: localize(key),
       })),
-      results: this.results.map((record, index) => ({
-        ...record,
-        selected: index === this.selectedIndex,
-        icon: record.isFolder ? "fa-solid fa-folder" : iconForType(record.entityType),
-        resultId: `ftags-spotlight-result-${index}`,
-        openLabel: format("FTAGS.Spotlight.Open", {
-          name: record.name,
-          metadata: record.metadata,
-          tags: record.chipNamesText,
-        }),
-        tags: record.chips,
-      })),
-      hasIndex: Boolean(this.compiledIndex?.records.length),
-      hasResults: Boolean(resultCount),
-      hasNoTypes: !filters.documentTypes.length,
-      resultCount,
-      resultCountLabel: format("FTAGS.Spotlight.ResultCount", { count: resultCount }),
+    };
+  }
+
+  getViewModel({ localize, format, typeLabels = {}, iconForType = () => "fa-solid fa-file" }) {
+    return {
+      ...this.getSearchViewModel({ localize, format, typeLabels }),
+      ...this.getResultsViewModel({ format, iconForType }),
     };
   }
 
@@ -544,7 +615,7 @@ export class SpotlightSession {
   }
 }
 
-export function foldSearchText(value) {
+function foldSearchText(value) {
   return String(value ?? "")
     .normalize("NFKD")
     .replace(COMBINING_MARKS, "")
@@ -591,9 +662,9 @@ function matchesSpotlightFilters(record, filters) {
     : filters.includeTagIds.some((id) => tagIds.has(id));
 }
 
-function compareMatches(left, right, sortBy) {
-  const byName = left.search.name.localeCompare(right.search.name);
-  const byType = String(left.record.typeLabel ?? "").localeCompare(String(right.record.typeLabel ?? ""));
+function compareMatches(left, right, sortBy, collator) {
+  const byName = collator.compare(left.search.name, right.search.name);
+  const byType = collator.compare(String(left.record.typeLabel ?? ""), String(right.record.typeLabel ?? ""));
   if (sortBy === "name") return byName || byType || left.search.order - right.search.order;
   if (sortBy === "type") return byType || byName || left.search.order - right.search.order;
   return left.score - right.score || byName || byType || left.search.order - right.search.order;
@@ -604,24 +675,29 @@ function tokenizeQuery(query, phrases = [], hasAutomaticSyntax = false) {
   let remaining = String(query ?? "")
     .replace(/\s+/g, " ")
     .trim();
+  const canMatchPhrases = hasAutomaticSyntax && phrases.length > 0;
   while (remaining) {
-    const cr = remaining.match(/^#?(?:cr|по)(?:\s*[:=<>]|\s+\d)/i);
-    if (cr && hasAutomaticSyntax) {
-      const match = remaining.match(
-        /^#?(?:cr|по)\s*:?\s*(<=|>=|=|<|>)?\s*(\d+(?:[.,]\d+)?(?:\/\d+)?)(?=\s|$)/i,
-      );
-      if (match) {
-        tokens.push({ cr: true, operator: match[1] ?? "=", value: parseCR(match[2]) });
-        remaining = remaining.slice(match[0].length).trimStart();
-        continue;
+    if (hasAutomaticSyntax) {
+      const cr = remaining.match(/^#?(?:cr|по)(?:\s*[:=<>]|\s+\d)/i);
+      if (cr) {
+        const match = remaining.match(
+          /^#?(?:cr|по)\s*:?\s*(<=|>=|=|<|>)?\s*(\d+(?:[.,]\d+)?(?:\/\d+)?)(?=\s|$)/i,
+        );
+        if (match) {
+          tokens.push({ cr: true, operator: match[1] ?? "=", value: parseCR(match[2]) });
+          remaining = remaining.slice(match[0].length).trimStart();
+          continue;
+        }
       }
     }
     const tagOnly = remaining.startsWith("#");
     if (tagOnly) remaining = remaining.slice(1);
     const quoted = remaining.match(/^"([^"]*)"/);
-    const folded = foldSearchText(remaining);
-    const phrase =
-      !quoted && phrases.find((entry) => folded === entry.folded || folded.startsWith(`${entry.folded} `));
+    let phrase = null;
+    if (!quoted && canMatchPhrases) {
+      const folded = foldSearchText(remaining);
+      phrase = phrases.find((entry) => folded === entry.folded || folded.startsWith(`${entry.folded} `));
+    }
     const raw =
       quoted?.[1] ?? (phrase ? remaining.slice(0, phrase.rawLength) : (remaining.match(/^\S+/)?.[0] ?? ""));
     const value = foldSearchText(raw);
@@ -644,18 +720,25 @@ function scoreToken(search, token) {
     }[token.operator];
     return matches ? 0 : null;
   }
-  const candidates = [];
-  if (!token.tagOnly) candidates.push(scoreValue(search.name, token.value, 0));
-  for (const tag of search.tags) candidates.push(scoreValue(tag, token.value, token.tagOnly ? 0 : 40));
-  if (search.automatic?.includes(token.value)) candidates.push(token.tagOnly ? 0 : 40);
-  const valid = candidates.filter((score) => score !== null);
-  return valid.length ? Math.min(...valid) : null;
+  let best = null;
+  if (!token.tagOnly) {
+    best = scoreValue(search.name, search.nameWords, token.value, 0);
+  }
+  const tagBase = token.tagOnly ? 0 : 40;
+  for (const tag of search.tags) {
+    const score = scoreValue(tag.folded, tag.words, token.value, tagBase);
+    if (score !== null && (best === null || score < best)) best = score;
+  }
+  if (search.automatic?.has(token.value)) {
+    if (best === null || tagBase < best) best = tagBase;
+  }
+  return best;
 }
 
-function scoreValue(candidate, token, base) {
+function scoreValue(candidate, words, token, base) {
   if (candidate === token) return base;
   if (candidate.startsWith(token)) return base + 10;
-  if (candidate.split(" ").some((word) => word.startsWith(token))) return base + 20;
+  if (words.some((word) => word.startsWith(token))) return base + 20;
   if (candidate.includes(token)) return base + 30;
   return null;
 }

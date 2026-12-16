@@ -13,6 +13,8 @@ describe("main.js composition root", () => {
   let moduleObj;
   let settingsValues;
   let actorCollection;
+  let instancesMap;
+  let directoryRefreshCount;
 
   before(async () => {
     previousGlobals = {
@@ -54,21 +56,57 @@ describe("main.js composition root", () => {
       getFlag: () => ["valid-tag", "missing-tag"],
     };
     actorCollection = {
+      documentName: "Actor",
       contents: [taggedActor],
+      apps: [],
       renderCalls: 0,
+      get: (id) => (id === "a1" ? taggedActor : null),
       render() {
         this.renderCalls += 1;
       },
     };
+    directoryRefreshCount = 0;
+    const makeNode = () => ({
+      className: "",
+      dataset: {},
+      style: { setProperty: () => {} },
+      setAttribute: () => {},
+      addEventListener: () => {},
+      append: () => {},
+    });
+    const mockRow = {
+      dataset: { entryId: "a1" },
+      classList: { contains: () => false },
+      children: [],
+      ownerDocument: { createElement: makeNode },
+      querySelector: () => null,
+      append: () => {
+        directoryRefreshCount += 1;
+      },
+    };
+    const mockActorElement = {
+      nodeType: 1,
+      isConnected: true,
+      querySelectorAll: (selector) => (selector.includes("data-entry-id") ? [mockRow] : []),
+      querySelector: (selector) => (selector.includes("a1") ? mockRow : null),
+    };
+    const mockActorDirectory = {
+      id: "actors",
+      documentName: "Actor",
+      collection: actorCollection,
+      rendered: true,
+      element: mockActorElement,
+    };
+    actorCollection.apps.push(mockActorDirectory);
     moduleObj = { id: MODULE_ID };
 
+    hooks = new Map();
+    const registerHook = (name, fn) => {
+      hooks.set(name, [...(hooks.get(name) ?? []), fn]);
+    };
     globalThis.Hooks = {
-      once(name, fn) {
-        hooks.set(name, [...(hooks.get(name) ?? []), fn]);
-      },
-      on(name, fn) {
-        hooks.set(name, [...(hooks.get(name) ?? []), fn]);
-      },
+      once: registerHook,
+      on: registerHook,
     };
     globalThis.CONFIG = {
       Actor: { compendiumIndexFields: ["name"], sidebarIcon: "actor" },
@@ -79,12 +117,12 @@ describe("main.js composition root", () => {
       compendium: { render: () => {} },
     };
 
+    instancesMap = new Map();
+    let appSeq = 0;
     class BaseApplicationV2 {
-      static instances() {
-        return [];
-      }
       constructor(options = {}) {
         this.options = options;
+        this.id = options.id ?? this.constructor.DEFAULT_OPTIONS?.id ?? `app-${++appSeq}`;
         this.rendered = false;
       }
       _canRender() {
@@ -99,15 +137,18 @@ describe("main.js composition root", () => {
       bringToFront() {}
       async render() {
         this.rendered = true;
+        instancesMap.set(this.id, this);
         return this;
       }
       async close() {
         this.rendered = false;
+        instancesMap.delete(this.id);
       }
     }
 
     globalThis.foundry = {
       applications: {
+        instances: instancesMap,
         api: {
           ApplicationV2: BaseApplicationV2,
           HandlebarsApplicationMixin: (Base) => Base,
@@ -168,10 +209,12 @@ describe("main.js composition root", () => {
     const managerInstance = new MenuClass();
     assert.ok(managerInstance.workspace);
 
-    // System-aware compendium index fields configured
+    // System-aware compendium index fields configured without legacy fields
     assert.ok(globalThis.CONFIG.Actor.compendiumIndexFields.includes(`flags.${MODULE_ID}`));
     assert.ok(globalThis.CONFIG.Actor.compendiumIndexFields.includes("system.details.cr"));
-    assert.equal(globalThis.CONFIG.Item.compendiumIndexFields.has("system.rarity"), true);
+    assert.equal(globalThis.CONFIG.Item.compendiumIndexFields.has("system.rarities"), true);
+    assert.equal(globalThis.CONFIG.Item.compendiumIndexFields.has("system.rarity"), false);
+    assert.equal(globalThis.CONFIG.Item.compendiumIndexFields.has("system.weaponType"), false);
 
     // Frozen module API obeys GM guard
     assert.equal(Object.isFrozen(moduleObj.api), true);
@@ -183,27 +226,39 @@ describe("main.js composition root", () => {
     assert.deepEqual(moduleObj.api.getAssignments(actorCollection.contents[0]), []);
     globalThis.game.user.isGM = true;
 
-    // Ready hook prunes stale spotlight filter IDs and schedules directory refresh
+    // Ready hook prunes stale spotlight filter IDs and syncs directory DOM without full Foundry re-renders
     for (const readyFn of hooks.get("ready") ?? []) await readyFn();
     assert.deepEqual(settingsValues.get(SETTINGS.SPOTLIGHT_FILTERS).includeTagIds, ["valid-tag"]);
 
     await flushMicrotasks();
-    assert.ok(actorCollection.renderCalls >= 1);
+    assert.equal(actorCollection.renderCalls, 0);
+    assert.ok(directoryRefreshCount >= 1);
 
-    // Unwatched document updates do not trigger extra directory renders
-    const beforeCalls = actorCollection.renderCalls;
+    // Unwatched document updates do not trigger directory syncs
+    const beforeSyncs = directoryRefreshCount;
     for (const fn of hooks.get("updateActor") ?? []) {
       fn(actorCollection.contents[0], { system: { attributes: { hp: { value: 5 } } } });
     }
     await flushMicrotasks();
-    assert.equal(actorCollection.renderCalls, beforeCalls);
+    assert.equal(directoryRefreshCount, beforeSyncs);
 
-    // Tag flag updates schedule directory re-render
+    // Tag flag updates sync directory markers directly
     for (const fn of hooks.get("updateActor") ?? []) {
       fn(actorCollection.contents[0], { flags: { [MODULE_ID]: { tagIds: ["valid-tag"] } } });
     }
     await flushMicrotasks();
-    assert.equal(actorCollection.renderCalls, beforeCalls + 1);
+    assert.equal(actorCollection.renderCalls, 0);
+    assert.equal(directoryRefreshCount, beforeSyncs + 1);
+
+    // Compendium updates ignore unwatched HP updates and propagate flag updates
+    const beforeCompSyncs = directoryRefreshCount;
+    for (const fn of hooks.get("updateCompendium") ?? []) {
+      fn({ collection: "world.npcs", documentName: "Actor" }, [actorCollection.contents[0]], {
+        updates: [{ _id: "a1", system: { attributes: { hp: { value: 3 } } } }],
+      });
+    }
+    await flushMicrotasks();
+    assert.equal(directoryRefreshCount, beforeCompSyncs);
   });
 
   it("drives SpotlightApp, TagManagerApp, and TagAssignmentApp lifecycle safely without timer leaks or echo renders", async () => {
@@ -239,6 +294,7 @@ describe("main.js composition root", () => {
     spotlight.render = async (opts) => {
       appRenderCount += 1;
       spotlight.rendered = true;
+      instancesMap.set(spotlight.id, spotlight);
       await spotlight._prepareContext(opts ?? {});
       return spotlight;
     };

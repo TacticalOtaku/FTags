@@ -109,6 +109,32 @@ describe("RefreshCoordinator", () => {
     assert.equal(flushes[0].spotlightIndex, false);
   });
 
+  it("deduplicates targeted directory hints and supports compendium change scheduling", async () => {
+    const flushes = [];
+    const coordinator = new RefreshCoordinator({
+      isGM: () => true,
+      watchedFields: ["name"],
+      onFlush: (batch, details) => flushes.push({ batch, details }),
+    });
+
+    const actor = { id: "a1", documentName: "Actor", pack: null };
+    coordinator.onDocumentUpdate(actor, { flags: { [MODULE_ID]: { tagIds: ["t1"] } } });
+    coordinator.onDocumentUpdate(actor, { flags: { [MODULE_ID]: { tagIds: ["t1", "t2"] } } });
+    await flushMicrotasks();
+
+    assert.equal(flushes.length, 1);
+    assert.equal(flushes[0].details.allDirectories, false);
+    assert.equal(flushes[0].details.directoryTargets.length, 1);
+    assert.equal(flushes[0].details.directoryTargets[0].id, "a1");
+
+    coordinator.onCompendiumChange("world.monsters");
+    await flushMicrotasks();
+    assert.equal(flushes.length, 2);
+    assert.equal(flushes[1].batch.directories, true);
+    assert.equal(flushes[1].details.directoryTargets[0].pack, "world.monsters");
+    assert.equal(flushes[1].details.directoryTargets[0].wholePack, true);
+  });
+
   it("never schedules or flushes updates for non-GM users", async () => {
     const flushes = [];
     const coordinator = new RefreshCoordinator({

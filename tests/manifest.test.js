@@ -18,12 +18,16 @@ test("package.json and module.json carry one version", async () => {
 
 test("the shipped manifest passes the release rules", async () => {
   const [manifest, pkg] = await Promise.all([readJson("module.json"), readJson("package.json")]);
-  const options = { version: pkg.version, repository: manifest.url ?? "", exists: (file) => existsSync(new URL(file, root)) };
+  const options = {
+    version: pkg.version,
+    repository: manifest.url ?? "",
+    exists: (file) => existsSync(new URL(file, root)),
+  };
   assert.deepEqual(validateManifest(manifest, options), []);
   const withoutPrefix = { ...manifest, download: manifest.download.replace("/v", "/") };
   assert.ok(
     validateManifest(withoutPrefix, options).some((problem) => problem.startsWith("download must be")),
-    "a download URL without the v prefix is rejected"
+    "a download URL without the v prefix is rejected",
   );
 });
 
@@ -36,13 +40,21 @@ test("compatibility is bounded to the verified core generation", async () => {
 
 test("relationships use only keys Foundry understands", async () => {
   const { relationships = {} } = await readJson("module.json");
-  for (const key of Object.keys(relationships)) assert.ok(RELATIONSHIP_KEYS.includes(key), `relationships.${key}`);
+  for (const key of Object.keys(relationships))
+    assert.ok(RELATIONSHIP_KEYS.includes(key), `relationships.${key}`);
 });
 
 test("every listed file exists and both languages ship", async () => {
   const manifest = await readJson("module.json");
-  const files = [...manifest.esmodules, ...(manifest.styles ?? []), ...manifest.languages.map((language) => language.path)];
+  const files = [
+    ...manifest.esmodules,
+    ...(manifest.styles ?? []),
+    ...manifest.languages.map((language) => language.path),
+  ];
   for (const file of files) assert.ok(existsSync(new URL(file, root)), file);
   assert.deepEqual(manifest.languages.map((language) => language.lang).sort(), ["en", "ru"]);
-  assert.ok(manifest.languages.every((language) => language.path.startsWith("lang/")), "languages live in lang/");
+  assert.ok(
+    manifest.languages.every((language) => language.path.startsWith("lang/")),
+    "languages live in lang/",
+  );
 });

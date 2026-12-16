@@ -17,7 +17,7 @@ export function createMemoryAdapter(options = {}) {
     worldFolders: [],
     packs: new Map(),
     indexFieldsByType: new Map(),
-    renderTargets: new Map(),
+    renderedDirectoryApps: [...(options.renderedDirectoryApps ?? [])],
     compendiumDirectory: options.compendiumDirectory ?? null,
     onSettingChange: null,
     openedRecords: [],
@@ -192,7 +192,13 @@ export function createMemoryAdapter(options = {}) {
       entry.flags = structuredClone(doc.flags ?? {});
     }
     if (!fields || fields.some((field) => field.startsWith("system."))) {
-      if (doc.system !== undefined) entry.system = structuredClone(doc.system);
+      if (doc.system !== undefined) {
+        const clonedSystem = structuredClone(doc.system);
+        if (clonedSystem?.rarities instanceof Set) {
+          clonedSystem.rarities = [...clonedSystem.rarities];
+        }
+        entry.system = clonedSystem;
+      }
     }
     return entry;
   }
@@ -313,29 +319,6 @@ export function createMemoryAdapter(options = {}) {
       return target.setFlag(MODULE_ID, FLAGS.TAG_IDS, cleanTagIds);
     },
 
-    getWorldCollection(documentName) {
-      if (!state.renderTargets.has(documentName)) {
-        const docs = state.worldDocs.get(documentName) ?? [];
-        state.renderTargets.set(documentName, {
-          documentName,
-          renderedCalls: [],
-          contents: docs,
-          folders: {
-            get(id) {
-              return state.worldFolders.find((f) => f.type === documentName && f.id === id) ?? null;
-            },
-          },
-          get(id) {
-            return docs.find((d) => d.id === id) ?? null;
-          },
-          render(force, optionsArg) {
-            this.renderedCalls.push({ force, options: optionsArg });
-          },
-        });
-      }
-      return state.renderTargets.get(documentName);
-    },
-
     listWorldDocuments(documentName) {
       return (state.worldDocs.get(documentName) ?? []).filter((doc) => !doc.pack);
     },
@@ -370,7 +353,12 @@ export function createMemoryAdapter(options = {}) {
 
     resolveFolder(folderId, { preferredCollection = null, documentName = null } = {}) {
       if (!folderId) return null;
-      const matches = (folder) => Boolean(folder && (!documentName || folder.type === documentName));
+      const matches = (folder) =>
+        Boolean(
+          folder &&
+          SUPPORTED_DOCUMENT_TYPES.includes(folder.type) &&
+          (!documentName || folder.type === documentName),
+        );
 
       const preferred = preferredCollection?.folders?.get?.(folderId);
       if (matches(preferred)) return preferred;
@@ -385,15 +373,14 @@ export function createMemoryAdapter(options = {}) {
       return null;
     },
 
-    getDirectoryRenderTargets() {
-      const targets = SUPPORTED_DOCUMENT_TYPES.map((type) => this.getWorldCollection(type));
-      if (state.compendiumDirectory) targets.push(state.compendiumDirectory);
+    getRenderedDirectoryApps() {
+      const apps = new Set(state.renderedDirectoryApps.filter((app) => app?.rendered));
       for (const pack of state.packs.values()) {
         for (const app of pack.apps ?? []) {
-          if (app?.rendered) targets.push(app);
+          if (app?.rendered) apps.add(app);
         }
       }
-      return targets;
+      return [...apps];
     },
 
     async openTarget(record, { onBeforeOpen } = {}) {

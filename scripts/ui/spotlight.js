@@ -75,7 +75,7 @@ export class SpotlightApp extends HandlebarsApplicationMixin(ApplicationV2) {
     this.session.invalidate({ index, filters });
   }
 
-  async _prepareContext(options) {
+  async _prepareContext(options = {}) {
     const context = await super._prepareContext(options);
     if (this.session.needsIndex()) {
       const failures = await this.workspace.prepareCompendiumIndexes();
@@ -92,21 +92,53 @@ export class SpotlightApp extends HandlebarsApplicationMixin(ApplicationV2) {
     }
     this.session.refreshResults();
 
-    const viewModel = this.session.getViewModel({
-      localize: (key) => this.workspace.localize(key),
-      format: (key, data) => this.workspace.format(key, data),
-      typeLabels: this.workspace.getTypeLabels(),
-      iconForType: (documentType) => this.workspace.iconForType(documentType),
-    });
+    const parts = Array.isArray(options?.parts) ? options.parts : null;
+    const needSearch = !parts || parts.includes("search");
+    const needResults = !parts || parts.includes("results");
+    const format = (key, data) => this.workspace.format(key, data);
 
+    if (needSearch && needResults) {
+      return {
+        ...context,
+        ...this.session.getViewModel({
+          localize: (key) => this.workspace.localize(key),
+          format,
+          typeLabels: this.workspace.getTypeLabels(),
+          iconForType: (documentType) => this.workspace.iconForType(documentType),
+        }),
+      };
+    }
+    if (needResults) {
+      return {
+        ...context,
+        ...this.session.getResultsViewModel({
+          format,
+          iconForType: (documentType) => this.workspace.iconForType(documentType),
+        }),
+      };
+    }
     return {
       ...context,
-      ...viewModel,
+      ...this.session.getSearchViewModel({
+        localize: (key) => this.workspace.localize(key),
+        format,
+        typeLabels: this.workspace.getTypeLabels(),
+      }),
     };
   }
 
   async _onFirstRender(context, options) {
     await super._onFirstRender(context, options);
+    this.element?.addEventListener("pointerover", (event) => {
+      const row = event.target?.closest?.("[data-ftags-result]");
+      if (!row || row.classList.contains("is-selected")) return;
+      const rows = [...(this.parts.results?.querySelectorAll("[data-ftags-result]") ?? [])];
+      const index = rows.indexOf(row);
+      if (index >= 0) {
+        this.session.setSelectedIndex(index);
+        this.#syncSelection({ scroll: false });
+      }
+    });
     queueMicrotask(() => this.focusSearch());
   }
 
@@ -148,13 +180,6 @@ export class SpotlightApp extends HandlebarsApplicationMixin(ApplicationV2) {
       }
     }
 
-    const rows = [...(this.parts.results?.querySelectorAll("[data-ftags-result]") ?? [])];
-    for (const [index, result] of rows.entries()) {
-      result.addEventListener("pointerenter", () => {
-        this.session.setSelectedIndex(index);
-        this.#syncSelection();
-      });
-    }
     this.#syncSelection();
     this.keepInViewport();
   }
@@ -218,7 +243,7 @@ export class SpotlightApp extends HandlebarsApplicationMixin(ApplicationV2) {
     if (!record) return;
     try {
       await this.workspace.openTarget(record, {
-        onBeforeOpen: () => this.close(),
+        onBeforeOpen: () => this.close({ animate: false }),
       });
     } catch (error) {
       notifyError(error);
@@ -241,9 +266,7 @@ export class SpotlightApp extends HandlebarsApplicationMixin(ApplicationV2) {
 
   async #persistFilters(filters) {
     this.coordinator?.noteSpotlightFiltersSaved?.(filters);
-    const saved = await this.workspace.saveSpotlightFilters(filters);
-    this.session.setFilters(saved);
-    return saved;
+    return this.workspace.saveSpotlightFilters(filters);
   }
 
   #syncFilterCount(count) {
@@ -277,13 +300,13 @@ export class SpotlightApp extends HandlebarsApplicationMixin(ApplicationV2) {
     }
   }
 
-  #syncSelection() {
+  #syncSelection({ scroll = true } = {}) {
     const rows = [...(this.parts.results?.querySelectorAll("[data-ftags-result]") ?? [])];
     rows.forEach((row, index) => {
       const selected = index === this.session.selectedIndex;
       row.classList.toggle("is-selected", selected);
       row.setAttribute("aria-selected", String(selected));
-      if (selected) row.scrollIntoView({ block: "nearest" });
+      if (selected && scroll) row.scrollIntoView({ block: "nearest" });
     });
     const selected = rows[this.session.selectedIndex];
     const input = this.parts.search?.querySelector("[data-ftags-spotlight-search]");

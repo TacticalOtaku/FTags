@@ -5,6 +5,7 @@
  */
 import { existsSync } from "node:fs";
 import { cp, readFile, rm } from "node:fs/promises";
+import { homedir } from "node:os";
 import { join } from "node:path";
 import { presentEntries, readJson, root } from "./package-files.mjs";
 
@@ -14,7 +15,10 @@ function resolveDataRoot() {
   const flagIndex = process.argv.indexOf("--data");
   if (flagIndex !== -1 && process.argv[flagIndex + 1]) return process.argv[flagIndex + 1];
   if (process.env.FOUNDRY_DATA) return process.env.FOUNDRY_DATA;
-  return process.env.LOCALAPPDATA ? join(process.env.LOCALAPPDATA, "FoundryVTT", "Data") : null;
+  if (process.env.LOCALAPPDATA) return join(process.env.LOCALAPPDATA, "FoundryVTT", "Data");
+  if (process.platform === "darwin")
+    return join(homedir(), "Library", "Application Support", "FoundryVTT", "Data");
+  return null;
 }
 
 const dataRoot = resolveDataRoot();

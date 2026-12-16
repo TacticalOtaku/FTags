@@ -10,7 +10,7 @@
 
 [![Release](https://img.shields.io/github/v/release/TacticalOtaku/FTags?style=flat-square&label=%D0%A0%D0%B5%D0%BB%D0%B8%D0%B7&color=b8860b)](https://github.com/TacticalOtaku/FTags/releases/latest)
 [![CI](https://img.shields.io/github/actions/workflow/status/TacticalOtaku/FTags/ci.yml?branch=main&style=flat-square&label=CI)](https://github.com/TacticalOtaku/FTags/actions/workflows/ci.yml)
-[![Foundry VTT](https://img.shields.io/badge/Foundry_VTT-v14_%2814.367%29-ff6400?style=flat-square)](https://foundryvtt.com/)
+[![Foundry VTT](https://img.shields.io/badge/Foundry_VTT-v14_%2814.371%29-ff6400?style=flat-square)](https://foundryvtt.com/)
 [![Systems](https://img.shields.io/badge/Systems-Any_%2B_D%26D_5e_Auto_Tags-7c4d2b?style=flat-square)](https://foundryvtt.com/)
 [![Languages](https://img.shields.io/badge/Languages-EN_%7C_RU-2e7d32?style=flat-square)](lang/)
 [![License: GPL v3](https://img.shields.io/badge/License-GPLv3-3b82f6?style=flat-square)](LICENSE)
@@ -29,7 +29,7 @@
 https://github.com/TacticalOtaku/FTags/releases/latest/download/module.json
 ```
 
-**Требования:** Foundry VTT **14** (проверено на `14.367`), любая игровая система, ноль внешних зависимостей.  
+**Требования:** Foundry VTT **14.371**, любая игровая система (автоматические фасеты рассчитаны на `dnd5e` `6.1.2`), ноль внешних зависимостей.  
 **Ручная установка:** скачайте `ftags-v<версия>.zip` со страницы [GitHub Releases](https://github.com/TacticalOtaku/FTags/releases/latest), распакуйте в `{Foundry user data}/Data/modules/ftags` (чтобы `module.json` лежал внутри `ftags`) и включите **FTags** в настройках мира.
 
 > [!NOTE]
@@ -44,7 +44,7 @@ https://github.com/TacticalOtaku/FTags/releases/latest/download/module.json
 - **Мгновенная фильтрация со строки:** наведите на маркеры, чтобы увидеть все назначенные метки; клик по отдельному значку открывает **Spotlight**, сразу отфильтрованный по этой метке. Модуль никогда не скрывает строки каталога.
 - **Палитра Spotlight (`Ctrl+Shift+F`):** поиск по документам мира и компендиумам по названию или метке (до 100 результатов) с полной навигацией клавиатурой (`↑` `↓` `Enter` `Esc`) и контрастными чипами меток.
 - **Гибкие фильтры для каждого GM:** включение и исключение меток с режимом `ANY` / `ALL`, фильтрация по типу документа, сортировка по релевантности/имени/типу и отдельное сохранение настроек на пользователя.
-- **Автоматические метки D&D 5e:** вычисляемые фасеты для типа существа, CR/ПО (`0–30`, `1/8`, `1/4`, `1/2`), типа предмета, редкости и категории оружия (ближнее/дальнобойное) с двуязычными алиасами (EN/RU). Скрыты от точек в каталоге, окна назначения и чипов результатов.
+- **Автоматические метки D&D 5e:** вычисляемые фасеты для типа существа, CR/ПО (`0–30`, `1/8`, `1/4`, `1/2`), типа предмета (включая постройки бастиона и известность), нескольких редкостей на одном предмете и категории оружия (ближнее/дальнобойное) с двуязычными алиасами (EN/RU). Скрыты от точек в каталоге, окна назначения и чипов результатов.
 - **Безопасное наследование папок и удаление:** метки папок не наследуются будущими документами автоматически; при желании можно разово применить метки ко всему текущему содержимому дерева папок (включая компендиумы), а заблокированные компендиумы защищены от случайной записи. Удаление метки атомарно очищает мир и разблокированные компендиумы — при ошибке чтения или записи удаление из словаря отменяется.
 - **Готовые наборы и перенос словаря:** три набора меток без дублирования (**«Подготовка»**, **«Сюжет»**, **«Отношения»**) и экспорт/импорт JSON по схеме v2 с предпросмотром изменений (словари устаревшей схемы v1 импортируются с круглой формой по умолчанию).
 

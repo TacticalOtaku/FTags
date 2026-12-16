@@ -32,7 +32,14 @@ describe("SpotlightEngine & SpotlightSession", () => {
 
     const dndFields = getSpotlightWatchedFields("dnd5e");
     assert.ok(dndFields.includes("system.details.cr"));
-    assert.ok(dndFields.includes("system.rarity"));
+    assert.ok(dndFields.includes("system.rarities"));
+    assert.equal(dndFields.includes("system.rarity"), false);
+    assert.equal(dndFields.includes("system.weaponType"), false);
+    assert.deepEqual(getAutomaticIndexFields("Item", "dnd5e"), [
+      "type",
+      "system.rarities",
+      "system.type.value",
+    ]);
 
     const ruUndead = getAutomaticTagLibrary({ systemId: "dnd5e", language: "ru" }).find(
       (tag) => tag.id === "auto-dnd5e-creature-undead",
@@ -46,7 +53,7 @@ describe("SpotlightEngine & SpotlightSession", () => {
     const throwingSpear = {
       documentName: "Item",
       type: "weapon",
-      system: { rarity: "uncommon", type: { value: "simpleM" }, properties: ["thr"] },
+      system: { rarities: new Set(["uncommon"]), type: { value: "simpleM" }, properties: ["thr"] },
     };
     const autoTags = getAutomaticTags(throwingSpear, { systemId: "dnd5e", language: "en" });
     const ids = new Set(autoTags.map((t) => t.id));
@@ -54,6 +61,32 @@ describe("SpotlightEngine & SpotlightSession", () => {
     assert.ok(ids.has("auto-dnd5e-rarity-uncommon"));
     assert.ok(ids.has("auto-dnd5e-range-melee"));
     assert.ok(!ids.has("auto-dnd5e-range-ranged"));
+
+    // Compendium index arrays, multi-rarity items, facility & renown items; legacy fields ignored
+    const indexedMulti = {
+      documentName: "Item",
+      type: "equipment",
+      system: { rarities: ["rare", "veryRare"] },
+    };
+    const multiIds = new Set(
+      getAutomaticTags(indexedMulti, { systemId: "dnd5e", language: "ru" }).map((t) => t.id),
+    );
+    assert.ok(multiIds.has("auto-dnd5e-rarity-rare"));
+    assert.ok(multiIds.has("auto-dnd5e-rarity-veryRare"));
+
+    const bastionFacility = { documentName: "Item", type: "facility", system: {} };
+    const renownItem = { documentName: "Item", type: "renown", system: {} };
+    assert.equal(getAutomaticTags(bastionFacility, { systemId: "dnd5e" })[0]?.id, "auto-dnd5e-item-facility");
+    assert.equal(getAutomaticTags(renownItem, { systemId: "dnd5e" })[0]?.id, "auto-dnd5e-item-renown");
+
+    const legacyWeapon = {
+      documentName: "Item",
+      type: "weapon",
+      system: { rarity: "rare", weaponType: "simpleM" },
+    };
+    const legacyIds = new Set(getAutomaticTags(legacyWeapon, { systemId: "dnd5e" }).map((t) => t.id));
+    assert.equal(legacyIds.has("auto-dnd5e-rarity-rare"), false);
+    assert.equal(legacyIds.has("auto-dnd5e-range-melee"), false);
   });
 
   it("computes readable chip contrast colors and handles invalid hex safely", () => {

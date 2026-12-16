@@ -2,10 +2,8 @@ import { MAX_VISIBLE_TAGS, SUPPORTED_DOCUMENT_TYPES } from "../constants.js";
 import { notifyError } from "./notifications.js";
 
 const ENTRY_ROW_SELECTOR =
-  ".directory-item.entry[data-entry-id], .directory-item.document[data-document-id], .directory-item.document[data-entry-id], [data-entry-id], [data-document-id]";
-const FOLDER_ROW_SELECTOR = ".directory-item.folder[data-folder-id], [data-folder-id]";
-const DIRECTORY_NAME_SELECTOR =
-  ".entry-name, .document-name, .folder-header h3, .folder-header h4, header h3, header h4";
+  ".directory-item.entry[data-entry-id], .directory-item.document[data-entry-id], .directory-item.document[data-document-id]";
+const FOLDER_ROW_SELECTOR = ".directory-item.folder[data-folder-id]";
 const DIRECTORY_LIST_SELECTOR = ".directory-list";
 const MENU_MARKER = Symbol("ftags-menu-entry");
 
@@ -40,11 +38,8 @@ export function createDirectoryIntegration({
   if (!workspace) throw new Error("DirectoryIntegration requires a workspace");
 
   function registerHooks() {
-    Hooks.on("renderDocumentDirectory", (application, element) => {
-      void enhanceDirectory(application, element).catch((error) => notifyError(error));
-    });
-    Hooks.on("renderCompendium", (application, element) => {
-      void enhanceDirectory(application, element).catch((error) => notifyError(error));
+    Hooks.on("renderDocumentDirectory", (application, element, _context, options) => {
+      void enhanceDirectory(application, element, options).catch((error) => notifyError(error));
     });
     Hooks.on("renderCompendiumDirectory", (application, element) => {
       void enhanceCompendiumDirectory(application, element).catch((error) => notifyError(error));
@@ -57,18 +52,24 @@ export function createDirectoryIntegration({
     Hooks.on("getFolderContextOptions", addFolderMenuEntry);
   }
 
-  async function enhanceDirectory(application, element) {
+  async function enhanceDirectory(application, element, options = {}) {
     const root = asElement(element);
     if (!workspace.isGM() || !root) return;
     const documentName = resolveDocumentName(application);
     if (!SUPPORTED_DOCUMENT_TYPES.includes(documentName)) return;
+
+    const parts = Array.isArray(options?.parts) ? options.parts : null;
+    if (parts && !parts.includes("directory")) {
+      if (!root.querySelector(".ftags-directory-toolbar")) injectToolbar(root, application);
+      return;
+    }
 
     if (typeof application?.collection?.getIndex === "function") {
       await workspace.ensurePackIndexed(application.collection);
     }
 
     const tagsById = new Map(workspace.listTags().map((tag) => [tag.id, tag]));
-    root.querySelectorAll(".ftags-row-tags, .ftags-directory-toolbar").forEach((node) => node.remove());
+    removeDirectToolbar(root);
     const rows = collectRows(root, application, documentName);
     for (const record of rows) injectRowTags(record, tagsById, documentName);
     injectToolbar(root, application);
@@ -77,14 +78,37 @@ export function createDirectoryIntegration({
   async function enhanceCompendiumDirectory(application, element) {
     const root = asElement(element);
     if (!workspace.isGM() || !root) return;
-    root.querySelectorAll(".ftags-directory-toolbar").forEach((node) => node.remove());
+    removeDirectToolbar(root);
     injectToolbar(root, application);
   }
 
-  function renderSupportedDirectories() {
+  function syncRenderedDirectories({ allDirectories = false, directoryTargets = [] } = {}) {
     if (!workspace.isGM()) return;
-    for (const target of workspace.getDirectoryRenderTargets()) {
-      void target?.render?.(false, { renderContext: "ftags" });
+    const apps = workspace.getRenderedDirectoryApps();
+    if (!apps.length) return;
+    const tagsById = new Map(workspace.listTags().map((tag) => [tag.id, tag]));
+
+    for (const application of apps) {
+      const root = asElement(application?.element);
+      const documentName = resolveDocumentName(application);
+      if (!root || !SUPPORTED_DOCUMENT_TYPES.includes(documentName)) continue;
+
+      const packId = application?.collection?.collection ?? null;
+      if (allDirectories || directoryTargets.some((target) => target.wholePack && target.pack === packId)) {
+        const rows = collectRows(root, application, documentName);
+        for (const record of rows) injectRowTags(record, tagsById, documentName);
+        continue;
+      }
+
+      const matchingTargets = directoryTargets.filter((target) => {
+        if (target.pack !== packId) return false;
+        if (target.isFolder) return target.folderType === documentName;
+        return target.documentName === documentName;
+      });
+      for (const target of matchingTargets) {
+        const record = findRowRecord(root, application, documentName, target);
+        if (record) injectRowTags(record, tagsById, documentName);
+      }
     }
   }
 
@@ -101,8 +125,7 @@ export function createDirectoryIntegration({
 
   function addFolderMenuEntry(application, menuItems) {
     const documentName = resolveDocumentName(application);
-    if (documentName && !SUPPORTED_DOCUMENT_TYPES.includes(documentName)) return;
-    if (hasFTagsEntry(menuItems)) return;
+    if (!SUPPORTED_DOCUMENT_TYPES.includes(documentName) || hasFTagsEntry(menuItems)) return;
     const isVisible = (target) =>
       workspace.isGM() && Boolean(resolveFolder(application, documentName, target));
     const open = (_event, target) => {
@@ -113,19 +136,35 @@ export function createDirectoryIntegration({
   }
 
   function pushMenuEntry(menuItems, isVisible, open) {
-    const label = workspace.localize("FTAGS.Context.Assign");
     const entry = {
-      name: label,
-      label,
+      label: workspace.localize("FTAGS.Context.Assign"),
       icon: '<i class="fa-solid fa-tags" aria-hidden="true"></i>',
-      condition: isVisible,
       visible: isVisible,
-      // The deprecated `callback` path is invoked as (target, event); `onClick` as (event, target).
-      callback: (target, event) => open(event, target),
       onClick: open,
     };
     entry[MENU_MARKER] = true;
     menuItems.push(entry);
+  }
+
+  function findRowRecord(root, application, documentName, target) {
+    const collection = application?.collection;
+    const escapedId = escapeSelectorValue(target.id);
+    if (target.isFolder) {
+      const row = root.querySelector(`.directory-item.folder[data-folder-id="${escapedId}"]`);
+      if (!row) return null;
+      const folder = workspace.resolveFolder(target.id, {
+        preferredCollection: collection,
+        documentName,
+      });
+      if (!folder || (folder.type && folder.type !== documentName)) return null;
+      return { row, document: folder, isFolder: true };
+    }
+    const row = root.querySelector(
+      `.directory-item[data-entry-id="${escapedId}"], .directory-item[data-document-id="${escapedId}"]`,
+    );
+    if (!row || row.classList?.contains("folder")) return null;
+    const doc = collection?.get?.(target.id) ?? collection?.index?.get?.(target.id);
+    return doc ? { row, document: doc, isFolder: false } : null;
   }
 
   function collectRows(root, application, documentName) {
@@ -134,7 +173,7 @@ export function createDirectoryIntegration({
     const collection = application?.collection;
 
     for (const row of root.querySelectorAll(ENTRY_ROW_SELECTOR)) {
-      if (seen.has(row)) continue;
+      if (seen.has(row) || row.classList?.contains("folder")) continue;
       const id = row.dataset?.entryId ?? row.dataset?.documentId;
       if (!id) continue;
       const targetDoc = collection?.get?.(id) ?? collection?.index?.get?.(id);
@@ -159,6 +198,9 @@ export function createDirectoryIntegration({
 
   function injectRowTags(record, tagsById, documentName) {
     if (record.isFolder && record.document.type !== documentName) return;
+    const nameElement = resolveRowNameElement(record);
+    removeDirectRowTags(record.row, nameElement?.parentElement);
+
     const assignedTags = workspace.getAssignedTags(record.document, tagsById);
     const { visible, hidden } = partitionVisibleTags(assignedTags, MAX_VISIBLE_TAGS);
     if (!visible.length && !hidden.length) return;
@@ -191,7 +233,6 @@ export function createDirectoryIntegration({
       container.append(overflow);
     }
 
-    const nameElement = record.row.querySelector(DIRECTORY_NAME_SELECTOR);
     if (nameElement?.parentElement) nameElement.insertAdjacentElement("afterend", container);
     else record.row.append(container);
   }
@@ -262,8 +303,40 @@ export function createDirectoryIntegration({
     registerHooks,
     enhanceDirectory,
     enhanceCompendiumDirectory,
-    renderSupportedDirectories,
+    syncRenderedDirectories,
   };
+}
+
+function resolveRowNameElement(record) {
+  if (record.isFolder) {
+    let header = null;
+    for (const child of record.row.children ?? []) {
+      if (child.classList?.contains("folder-header")) {
+        header = child;
+        break;
+      }
+    }
+    header ??= record.row.querySelector(".folder-header");
+    return header?.querySelector(".folder-name") ?? null;
+  }
+  return record.row.querySelector(".entry-name");
+}
+
+function removeDirectRowTags(row, parentElement) {
+  for (const host of new Set([row, parentElement].filter(Boolean))) {
+    for (const child of [...(host.children ?? [])]) {
+      if (child.classList?.contains("ftags-row-tags")) child.remove();
+    }
+  }
+}
+
+function removeDirectToolbar(root) {
+  for (const toolbar of root.querySelectorAll(".ftags-directory-toolbar")) toolbar.remove();
+}
+
+function escapeSelectorValue(value) {
+  const str = String(value ?? "");
+  return globalThis.CSS?.escape ? globalThis.CSS.escape(str) : str.replace(/[^A-Za-z0-9_-]/g, "\\$&");
 }
 
 function resolveDocumentName(application) {
@@ -316,6 +389,5 @@ function hasFTagsEntry(menuItems) {
 }
 
 function asElement(value) {
-  if (value?.nodeType === 1) return value;
-  return value?.[0]?.nodeType === 1 ? value[0] : null;
+  return value?.nodeType === 1 ? value : null;
 }

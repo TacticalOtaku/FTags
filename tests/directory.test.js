@@ -254,9 +254,68 @@ describe("DirectoryIntegration", () => {
 
     rootA.querySelector(".ftags-directory-toolbar__manage").dispatchClick();
     assert.equal(managerCalls[0], app);
+
+    // Partial renders outside the directory part keep existing row markers untouched
+    const partialRoot = buildRoot();
+    await integration.enhanceDirectory(app, partialRoot, { parts: ["playing"] });
+    assert.equal(partialRoot.querySelectorAll(".ftags-tag-strip").length, 0);
+    assert.ok(partialRoot.querySelector(".ftags-directory-toolbar"));
   });
 
-  it("unifies context menus and folder resolution across world and compendium collections", async () => {
+  it("injects folder tags into .folder-header > .folder-name without bleeding into child entries", async () => {
+    const adapter = createMemoryAdapter();
+    const workspace = new TagWorkspace(adapter);
+    workspace.registerSettings();
+    const tag = await workspace.createTag({ name: "Quest", color: "#B84A4A", shape: "star" });
+
+    const folder = adapter.addWorldFolder({
+      id: "f1",
+      name: "Chapter 1",
+      type: "Actor",
+      flags: { [MODULE_ID]: { tagIds: [tag.id] } },
+    });
+    const child = adapter.addWorldDocument({ id: "a1", name: "Guard", documentName: "Actor", type: "npc" });
+
+    const dom = createMockDocument();
+    const root = dom.createElement("section");
+    const list = dom.createElement("ol");
+    list.className = "directory-list";
+
+    const folderRow = dom.createElement("li");
+    folderRow.className = "directory-item folder flexcol";
+    folderRow.setAttribute("data-folder-id", "f1");
+    const header = dom.createElement("header");
+    header.className = "folder-header";
+    const folderName = dom.createElement("span");
+    folderName.className = "folder-name ellipsis";
+    header.append(folderName);
+
+    const sub = dom.createElement("ol");
+    sub.className = "subdirectory plain";
+    const childRow = dom.createElement("li");
+    childRow.className = "directory-item entry document";
+    childRow.setAttribute("data-entry-id", "a1");
+    const childName = dom.createElement("a");
+    childName.className = "entry-name ellipsis";
+    childRow.append(childName);
+    sub.append(childRow);
+    folderRow.append(header, sub);
+    list.append(folderRow);
+    root.append(list);
+
+    const collection = {
+      documentName: "Actor",
+      get: (id) => (id === "a1" ? child : null),
+      folders: { get: (id) => (id === "f1" ? folder : null) },
+    };
+    const integration = createDirectoryIntegration({ workspace });
+    await integration.enhanceDirectory({ documentName: "Actor", collection }, root);
+
+    assert.equal(header.querySelectorAll(".ftags-row-tags").length, 1);
+    assert.equal(childRow.querySelectorAll(".ftags-row-tags").length, 0);
+  });
+
+  it("unifies v14 context menus, skips CompendiumDirectory folders, and avoids duplicate renderCompendium hooks", async () => {
     const adapter = createMemoryAdapter();
     const workspace = new TagWorkspace(adapter);
     workspace.registerSettings();
@@ -294,6 +353,12 @@ describe("DirectoryIntegration", () => {
         openTagAssignment: (target, parentApp) => assigned.push({ target, parentApp }),
       });
       integration.registerHooks();
+      assert.equal(hooks.has("renderCompendium"), false, "Compendium inherits DocumentDirectory");
+
+      // CompendiumDirectory folders (type "Compendium") must never receive FTags menu entry
+      const compDirMenu = [];
+      for (const fn of hooks.get("getFolderContextOptions") ?? []) fn({ tabName: "compendium" }, compDirMenu);
+      assert.equal(compDirMenu.length, 0);
 
       // Test getFolderContextOptions with `metadata.type` fallback and ID collision resolution
       const folderApp = { metadata: { type: "Actor" }, collection: pack };
@@ -301,6 +366,9 @@ describe("DirectoryIntegration", () => {
       for (const fn of hooks.get("getFolderContextOptions") ?? []) fn(folderApp, folderMenu);
       for (const fn of hooks.get("getFolderContextOptions") ?? []) fn(folderApp, folderMenu);
       assert.equal(folderMenu.length, 1, "Must not register duplicate context menu entries");
+      assert.equal("name" in folderMenu[0], false);
+      assert.equal("condition" in folderMenu[0], false);
+      assert.equal("callback" in folderMenu[0], false);
 
       const dom = createMockDocument();
       const folderRow = dom.createElement("li");
@@ -317,10 +385,10 @@ describe("DirectoryIntegration", () => {
 
       const entryRow = dom.createElement("li");
       entryRow.setAttribute("data-entry-id", "mob1");
-      assert.equal(entryMenu[0].condition(entryRow), true);
+      assert.equal(entryMenu[0].visible(entryRow), true);
       assert.equal(adapter.state.loadCalls.length, 0);
 
-      await entryMenu[0].callback(entryRow, null);
+      await entryMenu[0].onClick(null, entryRow);
       assert.equal(adapter.state.loadCalls.length, 1);
       assert.equal(assigned[1].target.id, "mob1");
       assert.equal(assigned[1].target.name, "Goblin");
@@ -329,47 +397,78 @@ describe("DirectoryIntegration", () => {
     }
   });
 
-  it("renders world collections, compendium directory, and open compendium windows on refresh", () => {
-    const openPackApp = {
-      rendered: true,
-      calls: 0,
-      render(force, opts) {
-        this.calls += 1;
-        this.last = { force, opts };
-      },
-    };
-    const closedPackApp = {
-      rendered: false,
-      calls: 0,
-      render() {
-        this.calls += 1;
-      },
-    };
-    const compDir = {
-      calls: 0,
-      render() {
-        this.calls += 1;
-      },
+  it("syncs rendered world and compendium directory DOM markers without triggering Foundry re-renders", async () => {
+    const adapter = createMemoryAdapter();
+    const workspace = new TagWorkspace(adapter);
+    workspace.registerSettings();
+
+    const tag = await workspace.createTag({ name: "Boss", color: "#B84A4A", shape: "diamond" });
+    const worldActor = adapter.addWorldDocument({
+      id: "a1",
+      name: "Strahd",
+      documentName: "Actor",
+      type: "npc",
+      flags: { [MODULE_ID]: { tagIds: [tag.id] } },
+    });
+    const dom = createMockDocument();
+    const buildDirElement = (entryId, name) => {
+      const root = dom.createElement("section");
+      const list = dom.createElement("ol");
+      list.className = "directory-list";
+      const row = dom.createElement("li");
+      row.className = "directory-item entry document";
+      row.setAttribute("data-entry-id", entryId);
+      const nameEl = dom.createElement("a");
+      nameEl.className = "entry-name";
+      nameEl.innerHTML = name;
+      row.append(nameEl);
+      list.append(row);
+      root.append(list);
+      return root;
     };
 
-    const adapter = createMemoryAdapter({
-      compendiumDirectory: compDir,
-      packs: [
+    const worldElement = buildDirElement("a1", "Strahd");
+    const worldCollection = { documentName: "Actor", get: (id) => (id === "a1" ? worldActor : null) };
+    let renderCount = 0;
+    const worldApp = {
+      documentName: "Actor",
+      collection: worldCollection,
+      rendered: true,
+      element: worldElement,
+      render() {
+        renderCount += 1;
+      },
+    };
+    const packElement = buildDirElement("p1", "Dragon");
+    const pack = adapter.addPack({
+      collection: "world.actors",
+      documentName: "Actor",
+      documents: [{ id: "p1", name: "Dragon", flags: { [MODULE_ID]: { tagIds: [tag.id] } } }],
+      apps: [
         {
-          collection: "world.actors",
           documentName: "Actor",
-          apps: [openPackApp, closedPackApp],
+          collection: null,
+          rendered: true,
+          element: packElement,
+          render() {
+            renderCount += 1;
+          },
         },
       ],
     });
-    const workspace = new TagWorkspace(adapter);
-    workspace.registerSettings();
-    const integration = createDirectoryIntegration({ workspace });
+    pack.apps[0].collection = pack;
+    adapter.state.renderedDirectoryApps.push(worldApp);
 
-    integration.renderSupportedDirectories();
-    assert.equal(adapter.getWorldCollection("Actor").renderedCalls.length, 1);
-    assert.equal(compDir.calls, 1);
-    assert.equal(openPackApp.calls, 1);
-    assert.equal(closedPackApp.calls, 0);
+    const integration = createDirectoryIntegration({ workspace });
+    integration.syncRenderedDirectories({
+      directoryTargets: [{ id: "a1", documentName: "Actor", pack: null, isFolder: false }],
+    });
+    assert.equal(renderCount, 0);
+    assert.equal(worldElement.querySelectorAll(".ftags-tag-strip").length, 1);
+    assert.equal(packElement.querySelectorAll(".ftags-tag-strip").length, 0);
+
+    integration.syncRenderedDirectories({ allDirectories: true });
+    assert.equal(renderCount, 0);
+    assert.equal(packElement.querySelectorAll(".ftags-tag-strip").length, 1);
   });
 });

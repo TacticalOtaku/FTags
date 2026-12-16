@@ -1,6 +1,6 @@
 # FTags architecture
 
-A map of the code for anyone extending it. Supported platform: Foundry VTT 14.367; the automatic tags need dnd5e,
+A map of the code for anyone extending it. Supported platform: Foundry VTT 14.371; the automatic tags target dnd5e 6.1.2,
 manual tags work on any system.
 
 ## Layers
@@ -18,10 +18,11 @@ scripts/
     foundry-adapter.js       production `FoundryWorldPort` wrapping Foundry globals (`game`, `ui`, `CONFIG`, `foundry.utils`, `fromUuid`)
     workspace.js             deep `TagWorkspace`: dictionary persistence, assignments, locked-pack checks, folder propagation, index deduplication, Spotlight projection
   ui/                        ApplicationV2 windows and directory/context-menu integration (receiving `workspace`/`coordinator` via injection)
+    instances.js             `foundry.applications.instances` lookup and focus helpers for open windows
     tag-manager.js           tag dictionary manager window (create, edit, delete, presets, export, preview + confirm import)
     tag-assignment.js        tag assignment dialog for world/compendium documents and folders
     spotlight.js             Spotlight search & filter ApplicationV2 controller backed by `SpotlightSession`
-    directory-integration.js unified sidebar/compendium row dots, toolbar controls, shared folder resolution, and context menus
+    directory-integration.js unified sidebar/compendium row dots, toolbar controls, direct DOM marker sync, and v14 context menus
     notifications.js         i18n error/info/warning wrappers mapping structured validation error codes to localized messages
 ```
 
@@ -45,10 +46,11 @@ for them. Tag names live in a world setting, so this is not a security boundary.
 
 ## Refreshing
 
-Document updates, folder/document lifecycle events, and settings changes flow into `RefreshCoordinator`, which filters
-out non-watched field updates (e.g., hit points), suppresses self-triggered Spotlight filter save echoes, tracks
+Document updates, folder/document lifecycle events, compendium updates, and settings changes flow into `RefreshCoordinator`,
+which filters out non-watched field updates (e.g., hit points), suppresses self-triggered Spotlight filter save echoes, tracks
 separate invalidation targets (`directories`, `dictionaryApps`, `assignmentApps`, `spotlightIndex`, `spotlightFilters`),
-and coalesces rapid bursts via `queueMicrotask`.
+passes targeted document hints so directory markers sync directly in the DOM without full Foundry re-renders, and coalesces
+rapid bursts via `queueMicrotask`.
 
 ## Localisation
 

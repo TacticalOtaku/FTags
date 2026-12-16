@@ -16,15 +16,13 @@ export class RefreshCoordinator {
   #pending = { ...EMPTY_PENDING };
   #queued = false;
   #lastSavedFilters = null;
+  #allDirectories = false;
+  #directoryTargets = new Map();
 
   constructor({ isGM = () => false, watchedFields = [], onFlush = () => {} } = {}) {
     this.#isGM = isGM;
     this.#watchedFields = [...watchedFields];
     this.#onFlush = onFlush;
-  }
-
-  setWatchedFields(fields) {
-    this.#watchedFields = [...fields];
   }
 
   noteSpotlightFiltersSaved(filters) {
@@ -33,6 +31,7 @@ export class RefreshCoordinator {
 
   onSettingChange(key, value) {
     if (key === "dictionary") {
+      this.#allDirectories = true;
       this.schedule({
         directories: true,
         dictionaryApps: true,
@@ -55,8 +54,21 @@ export class RefreshCoordinator {
     }
   }
 
-  onDocumentUpdate(_document, changes) {
+  onDocumentUpdate(document, changes) {
     if (hasPath(changes, `flags.${MODULE_ID}`)) {
+      const targetId = document?.id ?? document?._id;
+      if (targetId) {
+        const key = `${document.pack ?? "world"}:${document.documentName}:${targetId}`;
+        this.#directoryTargets.set(key, {
+          id: targetId,
+          documentName: document.documentName,
+          pack: document.pack ?? null,
+          isFolder: document.documentName === "Folder",
+          folderType: document.type ?? null,
+        });
+      } else {
+        this.#allDirectories = true;
+      }
       this.schedule({
         directories: true,
         assignmentApps: true,
@@ -88,6 +100,19 @@ export class RefreshCoordinator {
     });
   }
 
+  onCompendiumChange(packId = null) {
+    if (packId) {
+      this.#directoryTargets.set(`pack:${packId}`, { pack: packId, wholePack: true });
+    } else {
+      this.#allDirectories = true;
+    }
+    this.schedule({
+      directories: true,
+      spotlightIndex: true,
+      assignmentApps: true,
+    });
+  }
+
   schedule(flags = {}) {
     if (!this.#isGM()) return;
     let changed = false;
@@ -97,6 +122,7 @@ export class RefreshCoordinator {
         changed = true;
       }
     }
+    if (flags.allDirectories) this.#allDirectories = true;
     if (!changed || this.#queued) return;
     this.#queued = true;
     queueMicrotask(() => this.flush());
@@ -106,10 +132,16 @@ export class RefreshCoordinator {
     this.#queued = false;
     if (!this.#isGM()) {
       this.#pending = { ...EMPTY_PENDING };
+      this.#allDirectories = false;
+      this.#directoryTargets.clear();
       return;
     }
     const batch = this.#pending;
+    const allDirectories = this.#allDirectories;
+    const directoryTargets = [...this.#directoryTargets.values()];
     this.#pending = { ...EMPTY_PENDING };
+    this.#allDirectories = false;
+    this.#directoryTargets.clear();
     if (
       !batch.directories &&
       !batch.dictionaryApps &&
@@ -119,7 +151,7 @@ export class RefreshCoordinator {
     ) {
       return;
     }
-    this.#onFlush(batch);
+    this.#onFlush(batch, { allDirectories, directoryTargets });
   }
 }
 

@@ -1,5 +1,36 @@
 # Changelog
 
+## 2.0.0
+
+### Breaking Changes
+
+- Raised minimum compatibility to Foundry VTT `14.371` and updated automatic search facets for D&D 5e `6.1.2`.
+- D&D 5e automatic rarity and weapon filters now target the v6 item schema only; legacy compendium packs must complete D&D 5e system migration to match rarity and weapon range filters.
+
+### Added
+
+- Automatic D&D 5e Spotlight search facets for Bastion **Facility** and **Renown** items, plus support for items that carry multiple rarities.
+
+### Changed
+
+- Updated directory context menu entries and application tracking to Foundry VTT v14 APIs, removing legacy jQuery and v12/v13 compatibility fallbacks.
+- Selecting a result in Spotlight now checks that the document exists first and closes Spotlight immediately without waiting on the close transition.
+- Reopening the Tag Manager or an already open Tag Assignment dialog brings the existing window to the front instead of opening a duplicate.
+
+### Fixed
+
+- Fixed open Tag Manager, Tag Assignment, and Spotlight windows failing to refresh after tag or filter changes on Foundry VTT v14.
+- Fixed folder markers in world directories and compendiums so dots appear inside folder headers rather than jumping below the folder or onto the first child row.
+- Fixed Scene directory markers so dots remain visible and clickable in the corner of scene cards.
+- Prevented the "Manage tags" context action from appearing on folders of compendium packs in the Compendium tab.
+- Restored readable contrast on the Spotlight active filter count badge in Foundry v14 dark themes, and normalized fallback compendium UUIDs to include the document type.
+
+### Performance
+
+- Updating tags or the tag dictionary now refreshes directory markers directly in place without triggering full Foundry re-renders across all eight sidebars.
+- Compendium windows skip duplicate markup passes and ignore unrelated partial updates such as playlist playback controls.
+- Faster Spotlight indexing and typing responsiveness through early filtering of untagged entries, cached compendium folder paths, locale-aware result sorting, and partial result-only view updates.
+
 ## 1.5.0
 
 ### Fixed

@@ -48,7 +48,7 @@ export function sanitizeTagIds(values, validIds = null) {
   return ids;
 }
 
-export function sortTags(tags) {
+function sortTags(tags) {
   return [...tags].sort((a, b) => a.name.localeCompare(b.name, undefined, { sensitivity: "base" }));
 }
 

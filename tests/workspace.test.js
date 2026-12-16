@@ -257,6 +257,15 @@ describe("TagWorkspace over FoundryWorldPort", () => {
     assert.equal(hits.length, 2);
     assert.equal(hits.find((r) => r.isCompendium).path, "Bestiary Pack / Bestiary");
     assert.equal(hits.find((r) => !r.isCompendium).path, "Campaign");
+
+    // Compendium entry without explicit entry.uuid uses canonical DocumentName UUID format
+    adapter.addPack({
+      collection: "pf2e.items",
+      documentName: "Item",
+      index: [{ _id: "sword1", name: "Short Sword", flags: { [MODULE_ID]: { tagIds: [custom.id] } } }],
+    });
+    const withMissingUuid = workspace.getSpotlightDataset();
+    assert.ok(withMissingUuid.records.some((r) => r.uuid === "Compendium.pf2e.items.Item.sword1"));
   });
 
   it("supports single-pass preview -> commitImport and prunes stale spotlight filters", async () => {

@@ -4,6 +4,7 @@ import { RefreshCoordinator } from "./core/refresh.js";
 import { createFoundryAdapter } from "./foundry/foundry-adapter.js";
 import { TagWorkspace } from "./foundry/workspace.js";
 import { createDirectoryIntegration } from "./ui/directory-integration.js";
+import { openInstancesOf } from "./ui/instances.js";
 import { notifyError } from "./ui/notifications.js";
 import { createSpotlightController, SpotlightApp } from "./ui/spotlight.js";
 import { openTagAssignment, TagAssignmentApp } from "./ui/tag-assignment.js";
@@ -17,24 +18,19 @@ Hooks.once("init", () => {
   const coordinator = new RefreshCoordinator({
     isGM: () => workspace.isGM(),
     watchedFields: workspace.getWatchedFields(),
-    onFlush: (batch) => {
+    onFlush: (batch, details = {}) => {
       if (batch.directories) {
-        directoryIntegration?.renderSupportedDirectories();
+        directoryIntegration?.syncRenderedDirectories(details);
       }
       if (batch.dictionaryApps) {
-        for (const app of TagManagerApp.instances()) {
-          if (app.rendered) void app.render();
-        }
+        for (const app of openInstancesOf(TagManagerApp)) void app.render();
       }
       if (batch.assignmentApps) {
-        for (const app of TagAssignmentApp.instances()) {
-          if (app.rendered) void app.render();
-        }
+        for (const app of openInstancesOf(TagAssignmentApp)) void app.render();
       }
       if (batch.spotlightIndex || batch.spotlightFilters) {
         const parts = batch.spotlightIndex && !batch.spotlightFilters ? ["results"] : undefined;
-        for (const app of SpotlightApp.instances()) {
-          if (!app.rendered) continue;
+        for (const app of openInstancesOf(SpotlightApp)) {
           app.markDirty({
             index: batch.spotlightIndex,
             filters: batch.spotlightFilters,
@@ -62,7 +58,7 @@ Hooks.once("init", () => {
     static PARTS = TagManagerApp.PARTS;
 
     constructor(options = {}) {
-      super({ ...options, workspace });
+      super({ ...options, workspace, coordinator });
     }
   }
 
@@ -72,7 +68,7 @@ Hooks.once("init", () => {
   });
 
   const spotlightController = createSpotlightController({ workspace, coordinator });
-  const openManager = (parentApp = null) => openTagManager(parentApp, { workspace });
+  const openManager = (parentApp = null) => openTagManager(parentApp, { workspace, coordinator });
   const openAssignment = (target, parentApp = null) =>
     openTagAssignment(target, { parentApp, workspace, openManager });
 
@@ -100,7 +96,12 @@ Hooks.once("init", () => {
     if (!workspace.isGM()) return;
     try {
       await workspace.cleanStaleSpotlightFilters();
-      coordinator.schedule({ directories: true, dictionaryApps: true, assignmentApps: true });
+      coordinator.schedule({
+        directories: true,
+        allDirectories: true,
+        dictionaryApps: true,
+        assignmentApps: true,
+      });
     } catch (error) {
       notifyError(error);
     }
@@ -111,9 +112,21 @@ function registerDocumentUpdateHooks(coordinator, workspace) {
   const onUpdate = (document, changes) => coordinator.onDocumentUpdate(document, changes);
   const onLifecycle = () => coordinator.onLifecycleChange();
 
-  Hooks.on("updateCompendium", (pack) => {
-    workspace.invalidateCompendiumCache(pack?.collection ?? null);
-    coordinator.onLifecycleChange();
+  Hooks.on("updateCompendium", (pack, documents, operation) => {
+    const packId = pack?.collection ?? null;
+    workspace.invalidateCompendiumCache(packId);
+    if (Array.isArray(operation?.updates) && operation.updates.length) {
+      for (const [index, changes] of operation.updates.entries()) {
+        const doc = documents?.[index] ?? {
+          id: changes._id,
+          documentName: pack?.documentName,
+          pack: packId,
+        };
+        coordinator.onDocumentUpdate(doc, changes);
+      }
+      return;
+    }
+    coordinator.onCompendiumChange(packId);
   });
   Hooks.on("updateFolder", onUpdate);
   Hooks.on("createFolder", onLifecycle);

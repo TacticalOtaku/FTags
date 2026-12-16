@@ -10,7 +10,7 @@ Organize world and compendium entries directly inside standard Foundry directori
 
 [![Release](https://img.shields.io/github/v/release/TacticalOtaku/FTags?style=flat-square&label=Release&color=b8860b)](https://github.com/TacticalOtaku/FTags/releases/latest)
 [![CI](https://img.shields.io/github/actions/workflow/status/TacticalOtaku/FTags/ci.yml?branch=main&style=flat-square&label=CI)](https://github.com/TacticalOtaku/FTags/actions/workflows/ci.yml)
-[![Foundry VTT](https://img.shields.io/badge/Foundry_VTT-v14_%2814.367%29-ff6400?style=flat-square)](https://foundryvtt.com/)
+[![Foundry VTT](https://img.shields.io/badge/Foundry_VTT-v14_%2814.371%29-ff6400?style=flat-square)](https://foundryvtt.com/)
 [![Systems](https://img.shields.io/badge/Systems-Any_%2B_D%26D_5e_Auto_Tags-7c4d2b?style=flat-square)](https://foundryvtt.com/)
 [![Languages](https://img.shields.io/badge/Languages-EN_%7C_RU-2e7d32?style=flat-square)](lang/)
 [![License: GPL v3](https://img.shields.io/badge/License-GPLv3-3b82f6?style=flat-square)](LICENSE)
@@ -29,7 +29,7 @@ In Foundry VTT (**Setup → Add-on Modules → Install Module**), paste the **Ma
 https://github.com/TacticalOtaku/FTags/releases/latest/download/module.json
 ```
 
-**Requirements:** Foundry VTT **14** (verified `14.367`), any game system, zero runtime dependencies.  
+**Requirements:** Foundry VTT **14.371**, any game system (automatic search facets target `dnd5e` `6.1.2`), zero runtime dependencies.  
 **Manual install:** Download `ftags-v<version>.zip` from [GitHub Releases](https://github.com/TacticalOtaku/FTags/releases/latest), extract it into `{Foundry user data}/Data/modules/ftags` (with `module.json` at its root), and enable **FTags** under **Manage Modules**.
 
 > [!NOTE]
@@ -50,7 +50,7 @@ FTags lets GMs organize world documents, folders, and compendiums with colored, 
 - **Instant filtering from any row:** Hover any marker cluster to read all assigned tag names; click an individual marker to jump straight into **Spotlight** pre-filtered to that tag. Never hides core directory rows.
 - **Spotlight palette (`Ctrl+Shift+F`):** Search world and compendium targets by object name or tag name (up to 100 results) with full keyboard navigation (`↑` `↓` `Enter` `Esc`) and high-contrast tag chips.
 - **Advanced per-GM filters:** Include or exclude tags with `ANY` / `ALL` matching, filter by document type, sort by relevance/name/type, and persist preferences separately per GM.
-- **Automatic D&D 5e facets:** Derived read-only search tags for creature types, NPC CR (`0–30`, `1/8`, `1/4`, `1/2`), item types, rarities, and melee/ranged weapon category with bilingual English/Russian aliases. Hidden from directory dots, assignment dialogs, and result chips.
+- **Automatic D&D 5e facets:** Derived read-only search tags for creature types, NPC CR (`0–30`, `1/8`, `1/4`, `1/2`), item types (including Bastion facilities and renown), multi-rarity items, and melee/ranged weapon categories with bilingual English/Russian aliases. Hidden from directory dots, assignment dialogs, and result chips.
 - **Safe folder propagation & deletion:** Tags on folders do not auto-inherit into future items, keeping workflows explicit; GMs can one-click propagate selected tags recursively (including compendium folders), while locked compendiums prevent accidental writes. Deleting a tag cleans all world and unlocked compendium targets atomically — if any target fails to load or update, dictionary removal is aborted so nothing becomes orphaned.
 - **Starter presets & portable dictionaries:** Three duplicate-safe starter sets (**Preparation**, **Story**, **Relationships**) and versioned Schema v2 JSON export/import with preview summary counts (legacy Schema v1 dictionaries import with circle defaults).
 - **Bilingual UI & self-contained footprint:** Full English (`en`) and Russian (`ru`) localization with zero external dependencies, sockets, or third-party services.
@@ -89,7 +89,7 @@ Spotlight indexes world documents/folders and selected compendium index fields a
 When running the `dnd5e` system, Spotlight computes automatic facets directly from document properties without writing to document flags:
 
 - **Creatures & NPCs:** Creature type and NPC CR (`0–30`, `1/8`, `1/4`, `1/2`).
-- **Items & Weapons:** Item category, rarity (`rare` matches `rare` strictly, distinct from `uncommon` and `very rare`), and melee/ranged weapon category following official dnd5e [NPC data](https://github.com/foundryvtt/dnd5e/blob/master/module/data/actor/npc.mjs), [weapon data](https://github.com/foundryvtt/dnd5e/blob/master/module/data/item/weapon.mjs), and [system config](https://github.com/foundryvtt/dnd5e/blob/master/module/config.mjs) (thrown melee weapons stay `melee`; siege weapons are `ranged`).
+- **Items & Weapons:** Item category (including `facility` and `renown`), item rarities (`system.rarities`, supporting multiple rarities per item while keeping `rare` distinct from `uncommon` and `very rare`), and melee/ranged weapon category following official dnd5e [NPC data](https://github.com/foundryvtt/dnd5e/blob/master/module/data/actor/npc.mjs), [weapon data](https://github.com/foundryvtt/dnd5e/blob/master/module/data/item/weapon.mjs), and [system config](https://github.com/foundryvtt/dnd5e/blob/master/module/config.mjs) (thrown melee weapons stay `melee`; siege weapons are `ranged`).
 
 Click the **Sliders** button in Spotlight to open advanced filters (manual tags + expandable **Automatic tags · D&D 5e**, `ANY`/`ALL` mode, document type toggles, relevance/name/type sorting, and one-click **Reset**). Unrelated document updates such as HP changes never trigger index rebuilds.
 
@@ -150,10 +150,10 @@ Optional Playwright browser harness (`tools/ui-harness.html`):
 node tools/check-ui.mjs
 ```
 
-Set `FTAGS_PLAYWRIGHT_PATH` and `FTAGS_BROWSER_CHANNEL` if using an external Playwright/browser install.
+Set `FTAGS_PLAYWRIGHT_PATH`, `FTAGS_BROWSER_CHANNEL`, or `FTAGS_BROWSER_EXECUTABLE` if using an external Playwright or browser install.
 
 <details>
-<summary><strong>Manual Foundry VTT 14.367 Verification Matrix</strong></summary>
+<summary><strong>Manual Foundry VTT 14.371 Verification Matrix</strong></summary>
 
 Repeat the core workflow across `Actor`, `Item`, `Scene`, `JournalEntry`, `RollTable`, `Cards`, `Playlist`, and `Macro`:
 

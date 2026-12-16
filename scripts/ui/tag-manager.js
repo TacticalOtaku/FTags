@@ -1,5 +1,6 @@
 import { MAX_TAG_NAME_LENGTH, MODULE_ID, TAG_SHAPES } from "../constants.js";
 import { log } from "../core/logger.js";
+import { focusRenderedApp } from "./instances.js";
 import { notifyError, notifyInfo, notifyWarn } from "./notifications.js";
 
 const { ApplicationV2, DialogV2, HandlebarsApplicationMixin } = foundry.applications.api;
@@ -24,10 +25,11 @@ export class TagManagerApp extends HandlebarsApplicationMixin(ApplicationV2) {
     content: { template: `modules/${MODULE_ID}/templates/tag-manager.hbs` },
   };
 
-  constructor({ workspace = null, ...options } = {}) {
+  constructor({ workspace = null, coordinator = null, ...options } = {}) {
     super(options);
     if (!workspace) throw new Error("TagManagerApp requires a workspace");
     this.workspace = workspace;
+    this.coordinator = coordinator;
   }
 
   get title() {
@@ -64,7 +66,7 @@ export class TagManagerApp extends HandlebarsApplicationMixin(ApplicationV2) {
       const shape = this.element.querySelector('select[name="newShape"]')?.value;
       await this.workspace.createTag({ name: nameInput?.value, color: colorInput?.value, shape });
       notifyInfo("FTAGS.Manager.CreateSuccess");
-      await this.render();
+      if (!this.coordinator) await this.render();
     } catch (error) {
       notifyError(error);
       nameInput?.focus();
@@ -77,7 +79,7 @@ export class TagManagerApp extends HandlebarsApplicationMixin(ApplicationV2) {
     try {
       const result = await this.workspace.applyPreset(target.dataset.presetId);
       notifyInfo("FTAGS.Presets.Added", result);
-      await this.render();
+      if (result.created && !this.coordinator) await this.render();
     } catch (error) {
       notifyError(error);
     } finally {
@@ -121,7 +123,7 @@ export class TagManagerApp extends HandlebarsApplicationMixin(ApplicationV2) {
     try {
       await this.workspace.updateTag(tag.id, result);
       notifyInfo("FTAGS.Manager.UpdateSuccess");
-      await this.render();
+      if (!this.coordinator) await this.render();
     } catch (error) {
       notifyError(error);
     }
@@ -153,7 +155,7 @@ export class TagManagerApp extends HandlebarsApplicationMixin(ApplicationV2) {
       } else {
         notifyInfo("FTAGS.Manager.DeleteSuccess", { count: result.cleaned });
       }
-      await this.render();
+      if (result.deleted && !this.coordinator) await this.render();
     } catch (error) {
       notifyError(error);
     }
@@ -191,7 +193,7 @@ export class TagManagerApp extends HandlebarsApplicationMixin(ApplicationV2) {
         if (!confirmed) return;
         await this.workspace.commitImport(plan);
         notifyInfo("FTAGS.Manager.ImportSuccess");
-        await this.render();
+        if (!this.coordinator) await this.render();
       } catch (error) {
         notifyError(error, "FTAGS.Errors.InvalidImport");
       }
@@ -200,9 +202,11 @@ export class TagManagerApp extends HandlebarsApplicationMixin(ApplicationV2) {
   }
 }
 
-export function openTagManager(parentApp = null, { workspace } = {}) {
+export async function openTagManager(parentApp = null, { workspace, coordinator = null } = {}) {
   if (!workspace?.isGM?.()) return null;
-  const app = new TagManagerApp({ workspace });
+  const existing = await focusRenderedApp(TagManagerApp.DEFAULT_OPTIONS.id);
+  if (existing) return existing;
+  const app = new TagManagerApp({ workspace, coordinator });
   if (parentApp?.renderChild) return parentApp.renderChild(app, { force: true });
   return app.render({ force: true });
 }

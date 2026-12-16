@@ -170,7 +170,12 @@ export function createFoundryAdapter() {
 
     resolveFolder(folderId, { preferredCollection = null, documentName = null } = {}) {
       if (!folderId) return null;
-      const matchesType = (folder) => Boolean(folder && (!documentName || folder.type === documentName));
+      const matchesType = (folder) =>
+        Boolean(
+          folder &&
+          SUPPORTED_DOCUMENT_TYPES.includes(folder.type) &&
+          (!documentName || folder.type === documentName),
+        );
 
       const preferred = preferredCollection?.folders?.get?.(folderId);
       if (matchesType(preferred)) return preferred;
@@ -185,25 +190,38 @@ export function createFoundryAdapter() {
       return null;
     },
 
-    getDirectoryRenderTargets() {
-      const targets = [];
+    getRenderedDirectoryApps() {
+      const apps = new Set();
+      const addApp = (app) => {
+        if (app?.rendered && app.element?.isConnected !== false) apps.add(app);
+      };
+
+      const registry = globalThis.foundry?.applications?.instances;
+      if (registry) {
+        for (const app of registry.values()) {
+          const docName = app?.documentName ?? app?.collection?.documentName;
+          if (SUPPORTED_DOCUMENT_TYPES.includes(docName) && app?.element) addApp(app);
+        }
+      }
+
       for (const documentName of SUPPORTED_DOCUMENT_TYPES) {
         const collection = this.getWorldCollection(documentName);
-        if (collection) targets.push(collection);
+        for (const app of collection?.apps ?? []) {
+          addApp(app);
+          if (app?.popout) addApp(app.popout);
+        }
       }
-      if (globalThis.ui?.compendium) targets.push(globalThis.ui.compendium);
+
       for (const pack of this.listCompendiumPacks()) {
-        const apps =
+        const packApps =
           pack.apps instanceof Map
             ? pack.apps.values()
             : Array.isArray(pack.apps)
               ? pack.apps
               : Object.values(pack.apps ?? {});
-        for (const app of apps) {
-          if (app?.rendered) targets.push(app);
-        }
+        for (const app of packApps) addApp(app);
       }
-      return targets;
+      return [...apps];
     },
 
     async openTarget(record, { onBeforeOpen } = {}) {

@@ -22,6 +22,7 @@ import {
   defaultSpotlightFilterState,
   getAutomaticIndexFields,
   getAutomaticTagLibrary,
+  getAutomaticTags,
   getSpotlightWatchedFields,
   normalizeSpotlightFilterState,
   pruneSpotlightFilters,
@@ -103,8 +104,12 @@ export class TagWorkspace {
   }
 
   invalidateCompendiumCache(packId = null) {
-    if (packId) this.#preparedPacks.delete(packId);
-    else this.#preparedPacks.clear();
+    if (!packId) {
+      this.#preparedPacks.clear();
+      return;
+    }
+    const pack = this.adapter.getPack(packId);
+    if (!pack || pack.indexed === false) this.#preparedPacks.delete(packId);
   }
 
   getDictionary() {
@@ -393,13 +398,28 @@ export class TagWorkspace {
 
   getSpotlightDataset() {
     const manualTags = this.listTags();
+    const validManualIds = new Set(manualTags.map((tag) => tag.id));
     const systemId = this.getSystemId();
     const language = this.getLanguage();
     const typeLabels = this.getTypeLabels();
+    const hasAutoFacets = getAutomaticTagLibrary({ systemId, language }).length > 0;
     const records = [];
 
     for (const document of this.#getAllWorldTaggableObjects()) {
       const isFolder = document.documentName === "Folder";
+      const rawTagIds = this.adapter.getTagIdsRaw(document);
+      const hasManual = hasAnyValidTagId(rawTagIds, validManualIds);
+      const canAuto = !isFolder && hasAutoFacets && hasAutoFields(document.documentName, systemId);
+      if (!hasManual && !canAuto) continue;
+
+      const tagIds = hasManual ? sanitizeTagIds(rawTagIds, validManualIds) : [];
+      if (
+        !tagIds.length &&
+        !getAutomaticTags(document, { systemId, language, documentName: document.documentName }).length
+      ) {
+        continue;
+      }
+
       records.push({
         uuid: document.uuid,
         name: document.name,
@@ -410,13 +430,21 @@ export class TagWorkspace {
         isFolder,
         isCompendium: false,
         path: formatWorldPath(document),
-        tagIds: this.getRawTagIds(document),
+        tagIds,
       });
     }
 
     for (const pack of this.adapter.listCompendiumPacks()) {
+      const packFolderPaths = buildCompendiumFolderPaths(pack);
+      const canPackAuto = hasAutoFacets && hasAutoFields(pack.documentName, systemId);
+
       for (const folder of iterableValues(pack.folders)) {
         if (!SUPPORTED_DOCUMENT_TYPES.includes(folder.type)) continue;
+        const rawTagIds = this.adapter.getTagIdsRaw(folder);
+        if (!hasAnyValidTagId(rawTagIds, validManualIds)) continue;
+        const tagIds = sanitizeTagIds(rawTagIds, validManualIds);
+        if (!tagIds.length) continue;
+
         records.push({
           uuid: folder.uuid,
           name: folder.name,
@@ -426,15 +454,28 @@ export class TagWorkspace {
           entityType: folder.type,
           isFolder: true,
           isCompendium: true,
-          path: formatCompendiumPath(pack, extractFolderId(folder.folder)),
-          tagIds: this.getRawTagIds(folder),
+          path: packFolderPaths.get(extractFolderId(folder.folder)) ?? pack.title ?? "",
+          tagIds,
         });
       }
 
       for (const entry of iterableValues(pack.index)) {
+        const rawTagIds = this.adapter.getTagIdsRaw(entry);
+        const hasManual = hasAnyValidTagId(rawTagIds, validManualIds);
+        if (!hasManual && !canPackAuto) continue;
+
+        const tagIds = hasManual ? sanitizeTagIds(rawTagIds, validManualIds) : [];
+        if (
+          !tagIds.length &&
+          !getAutomaticTags(entry, { systemId, language, documentName: pack.documentName }).length
+        ) {
+          continue;
+        }
+
         const entryId = entry._id ?? entry.id;
         records.push({
-          uuid: entry.uuid ?? (entryId ? `Compendium.${pack.collection}.${entryId}` : null),
+          uuid:
+            entry.uuid ?? (entryId ? `Compendium.${pack.collection}.${pack.documentName}.${entryId}` : null),
           name: entry.name,
           document: null,
           automaticSource: entry,
@@ -442,8 +483,8 @@ export class TagWorkspace {
           entityType: pack.documentName,
           isFolder: false,
           isCompendium: true,
-          path: formatCompendiumPath(pack, extractFolderId(entry.folder)),
-          tagIds: this.getRawTagIds(entry),
+          path: packFolderPaths.get(extractFolderId(entry.folder)) ?? pack.title ?? "",
+          tagIds,
         });
       }
     }
@@ -476,20 +517,12 @@ export class TagWorkspace {
     return cleaned;
   }
 
-  getWorldCollection(documentName) {
-    return this.adapter.getWorldCollection(documentName);
-  }
-
-  listCompendiumPacks(documentName = null) {
-    return this.adapter.listCompendiumPacks(documentName);
-  }
-
   resolveFolder(folderId, options = {}) {
     return this.adapter.resolveFolder(folderId, options);
   }
 
-  getDirectoryRenderTargets() {
-    return this.adapter.getDirectoryRenderTargets();
+  getRenderedDirectoryApps() {
+    return this.adapter.getRenderedDirectoryApps();
   }
 
   async openTarget(record, options = {}) {
@@ -544,7 +577,7 @@ function iterableValues(collection) {
   return collection;
 }
 
-export async function runWithConcurrency(items, concurrency, operation) {
+async function runWithConcurrency(items, concurrency, operation) {
   const queue = [...items];
   const errors = [];
   let success = 0;
@@ -618,18 +651,37 @@ function formatWorldPath(document) {
     .join(" / ");
 }
 
-function formatCompendiumPath(pack, folderId) {
-  if (!folderId || !pack.folders) return pack.title ?? "";
-  const ancestors = [];
-  let current = pack.folders.get(folderId);
-  const visited = new Set();
-  while (current && !visited.has(current.id)) {
-    visited.add(current.id);
-    ancestors.unshift(current.name);
-    const parentId = extractFolderId(current.folder);
-    current = parentId ? pack.folders.get(parentId) : null;
+function hasAnyValidTagId(rawTagIds, validIds) {
+  return Array.isArray(rawTagIds) && rawTagIds.some((id) => validIds.has(String(id ?? "").trim()));
+}
+
+function hasAutoFields(documentName, systemId) {
+  return getAutomaticIndexFields(documentName, systemId).length > 0;
+}
+
+function buildCompendiumFolderPaths(pack) {
+  const paths = new Map();
+  const title = pack.title ?? "";
+  if (!pack.folders) return paths;
+
+  const resolvePath = (folderId, visited = new Set()) => {
+    if (!folderId) return title;
+    if (paths.has(folderId)) return paths.get(folderId);
+    if (visited.has(folderId)) return title;
+    visited.add(folderId);
+    const folder = pack.folders.get(folderId);
+    if (!folder) return title;
+    const parentPath = resolvePath(extractFolderId(folder.folder), visited);
+    const fullPath = parentPath ? `${parentPath} / ${folder.name}` : folder.name;
+    paths.set(folderId, fullPath);
+    return fullPath;
+  };
+
+  for (const folder of iterableValues(pack.folders)) {
+    const id = folder.id ?? folder._id;
+    if (id) resolvePath(id);
   }
-  return [pack.title, ancestors.join(" / ")].filter(Boolean).join(" / ");
+  return paths;
 }
 
 function extractFolderId(folderRef) {
